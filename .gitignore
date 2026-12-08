@@ -26,3 +26,4 @@ desktop.ini
 # 调试与截图（本地排障产物）
 *.log
 /*.png
+!/preview.png

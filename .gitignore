@@ -1,0 +1,28 @@
+# 参考仓库（外部克隆，不入主仓）
+/reference/
+
+# 编译产物
+*.exe
+*.dll
+*.syso
+/build/
+/bin/
+/dist/
+*.test
+
+# Go
+*.out
+coverage.*
+/go.sum.tmp
+
+# IDE / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 调试与截图（本地排障产物）
+*.log
+/*.png

@@ -6,6 +6,7 @@
 package collect
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,7 @@ type Process struct {
 	CPUTime      uint64 // 100ns
 	WorkingSet   uint64 // bytes，含共享页
 	PrivateBytes uint64 // bytes，提交大小
+	CreatedAt    int64  // 创建时间（1601 起的 100ns），用来识别 PID 复用
 }
 
 // processCPU 取累计 CPU 时间（Kernel+User），单位 100ns。
@@ -151,6 +153,7 @@ func Snapshot() ([]Process, error) {
 			Handles:      spi.HandleCount,
 			WorkingSet:   uint64(spi.WorkingSetSize),
 			PrivateBytes: uint64(spi.PrivatePageCount),
+			CreatedAt:    spi.CreateTime,
 		}
 		p.setCPUTime(spi.UserTime, spi.KernelTime)
 		p.Name = imageName(spi.ImageName)
@@ -182,16 +185,31 @@ func imageName(us unicodeString) string {
 	return path
 }
 
-// Kill 结束指定进程。对更高完整性级别的进程会返回 ACCESS_DENIED。
+// ErrAccessDenied 表示权限不够（进程属于其他用户、更高完整性级别，
+// 或本身是受保护进程）。界面据此决定是提示提权还是直接说不许。
+var ErrAccessDenied = errors.New("权限不足")
+
+// Kill 结束指定进程。对更高完整性级别的进程会返回 ErrAccessDenied。
 func Kill(pid uint32) error {
 	h, _, err := procOpenProcess.Call(processTerminate, 0, uintptr(pid))
 	if h == 0 {
+		if isAccessDenied(err) {
+			return fmt.Errorf("打开进程 %d: %w", pid, ErrAccessDenied)
+		}
 		return fmt.Errorf("打开进程 %d 失败: %w", pid, err)
 	}
 	defer procCloseHandle.Call(h)
 	ok, _, callErr := procTerminateProcess.Call(h, 1)
 	if ok == 0 {
+		if isAccessDenied(callErr) {
+			return fmt.Errorf("结束进程 %d: %w", pid, ErrAccessDenied)
+		}
 		return fmt.Errorf("结束进程 %d 失败: %w", pid, callErr)
 	}
 	return nil
+}
+
+func isAccessDenied(err error) bool {
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED) ||
+		errors.Is(err, syscall.ERROR_PRIVILEGE_NOT_HELD)
 }

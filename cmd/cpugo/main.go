@@ -8,6 +8,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -28,14 +29,67 @@ const (
 	histLen         = 60 // 曲线保留的点数（60 × 5s = 5 分钟）
 )
 
+// sortKey 是可排序的列。默认按 CPU 降序——用户要的就是"吃 CPU 的排前面"。
+type sortKey int
+
+const (
+	sortCPU sortKey = iota
+	sortPID
+	sortName
+	sortMem
+	sortPrivate
+	sortThreads
+	sortHandles
+)
+
+// label 是状态栏用的列名。
+func (k sortKey) label() string {
+	switch k {
+	case sortPID:
+		return "PID"
+	case sortName:
+		return "名称"
+	case sortMem:
+		return "内存"
+	case sortPrivate:
+		return "私有内存"
+	case sortThreads:
+		return "线程"
+	case sortHandles:
+		return "句柄"
+	default:
+		return "CPU"
+	}
+}
+
+// pidPath 是 PID → 可执行文件路径的缓存项。
+// born 存的是进程创建时间，PID 被复用时它会对不上，于是重查路径。
+type pidPath struct {
+	path string
+	born int64
+	used time.Time
+}
+
+// cachedIcon 是一张按路径缓存的图标，used 用于回收。
+type cachedIcon struct {
+	bmp  *ui.Bitmap
+	used time.Time
+}
+
+const iconTTL = 10 * time.Minute
+
 // app 是界面的全部状态，只在 UI 线程读写。
 type app struct {
 	theme *ui.Theme
 	list  ui.ListState
 	sel   int // rows 的下标，-1 表示没选
 
-	all   []collect.Row // 排好序的全量
-	rows  []collect.Row // 搜索过滤后的可见行
+	sortBy   sortKey
+	sortDesc bool
+
+	last  collect.Result // 最近一次采样，改排序时用它立刻重排，不必等 5 秒
+	all   []collect.Row  // 排好序的全量
+	rows  []collect.Row  // 搜索过滤后的可见行
 	query string
 
 	cpu       float64
@@ -58,9 +112,13 @@ type app struct {
 
 	// 图标缓存：PID → exe 路径，路径 → 位图。第一次看到某个进程时
 	// 问一次系统，之后每帧只查表；失败也记下来，避免每帧重复撞墙。
-	paths   map[uint32]string
-	bitmaps map[string]*ui.Bitmap
+	// 两边都带最后使用时间，长时间运行后回收，不会无限长。
+	paths   map[uint32]pidPath
+	bitmaps map[string]cachedIcon
 	asking  bool // 「结束进程」确认框是否打开
+	// 上次结束进程撞到权限墙：让「以管理员身份重启」按钮亮起来，
+	// 下一次操作或提权成功后清掉。
+	needElevate bool
 
 	pendingPID  uint32
 	pendingName string
@@ -68,62 +126,77 @@ type app struct {
 
 func newApp() *app {
 	return &app{
-		theme:   appTheme(),
-		sel:     -1,
-		paths:   make(map[uint32]string),
-		bitmaps: make(map[string]*ui.Bitmap),
+		theme:    appTheme(),
+		sel:      -1,
+		sortBy:   sortCPU,
+		sortDesc: true,
+		paths:    make(map[uint32]pidPath),
+		bitmaps:  make(map[string]cachedIcon),
 	}
 }
 
 // icon 返回进程的 16×16 图标，没有就返回 nil（界面画一个等宽空格子）。
-// 只在第一次见到某个 PID 时问系统，路径为空表示问过但拿不到。
-func (s *app) icon(pid uint32) *ui.Bitmap {
-	path, seen := s.paths[pid]
-	if !seen {
-		p, err := collect.ImagePath(pid)
-		if err != nil {
-			s.paths[pid] = ""
-			return nil
+// PID 首次出现或 PID 被别的进程复用时问一次系统，之后只查表。
+func (s *app) icon(r collect.Row) *ui.Bitmap {
+	now := time.Now()
+
+	e, ok := s.paths[r.PID]
+	if !ok || e.born != r.CreatedAt {
+		e = pidPath{born: r.CreatedAt}
+		if p, err := collect.ImagePath(r.PID); err == nil {
+			e.path = p
 		}
-		s.paths[pid] = p
-		path = p
 	}
-	if path == "" {
+	e.used = now
+	s.paths[r.PID] = e
+	if e.path == "" {
 		return nil
 	}
-	if b, ok := s.bitmaps[path]; ok {
-		return b
+
+	ci, ok := s.bitmaps[e.path]
+	if !ok {
+		img, err := icons.Extract(e.path)
+		if err == nil {
+			ci.bmp = ui.NewBitmap(img)
+		}
+		// err != nil 时 bmp 留空，相当于记住"这个路径没有图标"
 	}
-	img, err := icons.Extract(path)
-	if err != nil {
-		s.bitmaps[path] = nil // 记下"这个路径没图标"，别每帧再试
-		return nil
-	}
-	b := ui.NewBitmap(img)
-	s.bitmaps[path] = b
-	return b
+	ci.used = now
+	s.bitmaps[e.path] = ci
+	return ci.bmp
 }
 
-// apply 用一次新采样替换数据：保持 CPU 降序，并把整机读数推入曲线。
-func (s *app) apply(res collect.Result) {
-	rows := res.Rows
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].CPUPercent != rows[j].CPUPercent {
-			return rows[i].CPUPercent > rows[j].CPUPercent
+// pruneIcons 回收 iconTTL 内没被用过的条目。只清缓存不碰数据，
+// 被回收的进程下次可见时会重新查一遍路径与图标。
+func (s *app) pruneIcons(now time.Time) {
+	for pid, e := range s.paths {
+		if now.Sub(e.used) > iconTTL {
+			delete(s.paths, pid)
 		}
-		if rows[i].WorkingSet != rows[j].WorkingSet {
-			return rows[i].WorkingSet > rows[j].WorkingSet
-		}
-		return rows[i].PID < rows[j].PID
-	})
-
-	// 选中项按 PID 跟随，避免重排后选中跳行。
-	var keep uint32
-	if s.sel >= 0 && s.sel < len(s.rows) {
-		keep = s.rows[s.sel].PID
 	}
+	for path, ci := range s.bitmaps {
+		if now.Sub(ci.used) > iconTTL {
+			delete(s.bitmaps, path)
+		}
+	}
+}
 
-	s.all = rows
+// setSort 处理表头点击：同一列切换升降序，别的列切过去（名称默认升序，
+// 数值默认降序），然后拿最近一次采样立刻重排，不用等下一个刷新周期。
+func (s *app) setSort(k sortKey) {
+	if s.sortBy == k {
+		s.sortDesc = !s.sortDesc
+	} else {
+		s.sortBy = k
+		s.sortDesc = k != sortName
+	}
+	s.status = fmt.Sprintf("按%s%s排序", k.label(), map[bool]string{true: "降序", false: "升序"}[s.sortDesc])
+	s.rebuild(s.last.Rows)
+}
+
+// apply 吃一次新采样：更新整机读数与曲线，再重排列表。
+func (s *app) apply(res collect.Result) {
+	s.last = res
 	s.cpu, s.mem, s.updated = res.CPU, res.Memory, res.At
 	s.diskRead, s.diskWrite, s.diskOK = res.DiskRead, res.DiskWrite, res.DiskOK
 	s.net, s.netOK = res.Net, res.NetOK
@@ -137,7 +210,26 @@ func (s *app) apply(res collect.Result) {
 	s.histDisk = push(s.histDisk, disk)
 	s.histNet = push(s.histNet, s.net/(1<<20))
 
+	s.pruneIcons(res.At)
+	s.rebuild(res.Rows)
+}
+
+// rebuild 按当前排序键重排并保留选中项。单独拆出来是为了让点表头
+// 能立刻重排，而不用再采一次样、也不用往曲线里塞多余的点。
+func (s *app) rebuild(rows []collect.Row) {
+	sorted := make([]collect.Row, len(rows))
+	copy(sorted, rows)
+	sort.SliceStable(sorted, func(i, j int) bool { return s.less(sorted[i], sorted[j]) })
+
+	// 选中项按 PID 跟随，避免重排后选中跳行。
+	var keep uint32
+	if s.sel >= 0 && s.sel < len(s.rows) {
+		keep = s.rows[s.sel].PID
+	}
+
+	s.all = sorted
 	s.refilter()
+
 	s.sel = -1
 	if keep != 0 {
 		for i, r := range s.rows {
@@ -147,9 +239,59 @@ func (s *app) apply(res collect.Result) {
 			}
 		}
 	}
-	// 首帧替用户选中第一行（CPU 最高），省得开局是空的没着没落。
+	// 首帧替用户选中第一行（默认是按 CPU 最高的那条），省得开局空着没着落。
 	if !s.picked && len(s.rows) > 0 {
 		s.sel, s.picked = 0, true
+	}
+}
+
+// less 是排序比较。主键相等时退到固定的次序键（CPU 降序 → 内存降序 →
+// PID 升序），这样同一批数值相同的行不会每 5 秒换一次位置。
+func (s *app) less(a, b collect.Row) bool {
+	var c int
+	switch s.sortBy {
+	case sortName:
+		c = strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		if c == 0 {
+			c = strings.Compare(a.Name, b.Name)
+		}
+	case sortPID:
+		c = cmpFloat(float64(a.PID), float64(b.PID))
+	case sortMem:
+		c = cmpFloat(float64(a.WorkingSet), float64(b.WorkingSet))
+	case sortPrivate:
+		c = cmpFloat(float64(a.PrivateBytes), float64(b.PrivateBytes))
+	case sortThreads:
+		c = cmpFloat(float64(a.Threads), float64(b.Threads))
+	case sortHandles:
+		c = cmpFloat(float64(a.Handles), float64(b.Handles))
+	default:
+		c = cmpFloat(a.CPUPercent, b.CPUPercent)
+	}
+	if s.sortDesc {
+		c = -c
+	}
+	if c != 0 {
+		return c < 0
+	}
+
+	if a.CPUPercent != b.CPUPercent {
+		return a.CPUPercent > b.CPUPercent
+	}
+	if a.WorkingSet != b.WorkingSet {
+		return a.WorkingSet > b.WorkingSet
+	}
+	return a.PID < b.PID
+}
+
+func cmpFloat(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	default:
+		return 0
 	}
 }
 
@@ -273,21 +415,38 @@ func (s *app) killSelected() {
 }
 
 // doKill 在用户点了「结束进程」之后执行，失败原因写进状态栏。
+// 权限不足是唯一"有救"的失败：普通权限下去点右上角的提权重启，
+// 已经是管理员还失败，说明是 PPL/受保护进程，只能明说不行。
 func (s *app) doKill() {
 	if s.pendingPID == 0 {
 		return
 	}
 	pid, name := s.pendingPID, s.pendingName
 	s.pendingPID, s.pendingName = 0, ""
-	if err := collect.Kill(pid); err != nil {
+	s.needElevate = false
+
+	err := collect.Kill(pid)
+	switch {
+	case err == nil:
+		s.status = fmt.Sprintf("已结束 %s (%d)", name, pid)
+		s.sel = -1
+	case errors.Is(err, collect.ErrAccessDenied) && !isAdmin():
+		s.needElevate = true
+		s.status = fmt.Sprintf("结束 %s 失败：权限不足，点右侧「以管理员身份重启」", name)
+	case errors.Is(err, collect.ErrAccessDenied):
+		s.status = fmt.Sprintf("结束 %s 失败：该进程受系统保护，管理员权限也无法结束", name)
+	default:
 		s.status = fmt.Sprintf("结束 %s (%d) 失败：%v", name, pid, err)
-		return
 	}
-	s.status = fmt.Sprintf("已结束 %s (%d)", name, pid)
-	s.sel = -1
 }
 
 func main() {
+	// 截图核对"标准权限 + 撞到权限墙"这两种状态用：把提权判断钉成 false。
+	// 只有调试时设这个变量，正常运行走真实的 IsUserAnAdmin。
+	if os.Getenv("CPGOMOCKADMIN") != "" {
+		isAdmin = func() bool { return false }
+	}
+
 	a := newApp()
 	sampler := collect.NewSampler()
 	// 首帧：只建立差值基准，CPU 全为 0，但先让界面有进程列表与内存数字，
@@ -318,6 +477,36 @@ func main() {
 					a.pendingPID, a.pendingName = a.rows[0].PID, a.rows[0].Name
 					a.asking = true
 				}
+				// CPGODEMO=2 额外模拟"刚才结束进程撞了权限墙"的状态
+				if os.Getenv("CPGODEMO") == "2" {
+					a.asking = false
+					a.needElevate = true
+					a.status = "结束 Doubao.exe 失败：权限不足，点右侧「以管理员身份重启」"
+				}
+			})
+		}
+
+		// CPGOSORT=mem|name|pid|priv|threads|handles 直接指定开局排序，
+		// 用来截图核对排序结果，省得每次靠鼠标点。
+		if v := os.Getenv("CPGOSORT"); v != "" {
+			k := sortCPU
+			switch v {
+			case "mem":
+				k = sortMem
+			case "name":
+				k = sortName
+			case "pid":
+				k = sortPID
+			case "priv":
+				k = sortPrivate
+			case "threads":
+				k = sortThreads
+			case "handles":
+				k = sortHandles
+			}
+			win.Update(func() {
+				a.sortBy, a.sortDesc = k, k != sortName
+				a.rebuild(a.last.Rows)
 			})
 		}
 

@@ -63,11 +63,18 @@ func (s *app) pageBar(c *ui.Context) {
 			ui.Spacer(c)
 
 			if s.status != "" {
-				ui.Text(c, s.status).FontSize(fsSmall).TextColor(colInk3).SingleLine().MaxWidth(360)
+				ui.Text(c, s.status).FontSize(fsSmall).TextColor(colInk3).SingleLine().MaxWidth(520)
 			}
 
-			if !elevate.IsAdmin() {
-				if ui.Button(c, "以管理员身份重启").Height(30).FontSize(fsBody).Clicked() {
+			if !isAdmin() {
+				relaunch := ui.Button(c, "以管理员身份重启").Height(30).FontSize(fsBody)
+				// 上一次结束进程撞了权限墙时把按钮点亮，让"下一步该点哪"
+				// 不需要读状态栏也能看出来。
+				if s.needElevate {
+					relaunch.Background(ui.RGBA(76, 194, 255, 0.18)).
+						BorderColor(colAccent).TextColor(colInk)
+				}
+				if relaunch.Clicked() {
 					if err := elevate.Relaunch(); err != nil {
 						s.status = "提权失败：" + err.Error()
 					}
@@ -109,13 +116,16 @@ func (s *app) statusBar(c *ui.Context) {
 			if !s.updated.IsZero() {
 				ui.Textf(c, "上次 %s", s.updated.Format("15:04:05")).FontSize(fsSmall).TextColor(colInk3)
 			}
-			ui.Text(c, adminLabel()).FontSize(fsSmall).TextColor(colInk3).
+			chip := ui.Text(c, adminLabel()).FontSize(fsSmall).TextColor(colInk3).
 				PaddingX(6).PaddingY(2).Radius(4).Background(colLayerHi)
+			if s.needElevate && !isAdmin() {
+				chip.TextColor(colDanger).Background(ui.RGBA(255, 106, 92, 0.14))
+			}
 		})
 }
 
 func adminLabel() string {
-	if elevate.IsAdmin() {
+	if isAdmin() {
 		return "管理员"
 	}
 	return "标准权限"

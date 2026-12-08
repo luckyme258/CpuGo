@@ -16,10 +16,12 @@ const (
 )
 
 // colDef 是一列的静态定义；名称列宽度随窗口变化，其余固定。
+// key 是这一列排序用的键，sortNone 表示不参与排序。
 type colDef struct {
 	title string
 	w     float32
 	align ui.Align
+	key   sortKey
 }
 
 // colDefs 算出当前窗口宽度下的列宽。固定栅格是精细化的前提：
@@ -30,13 +32,13 @@ func colDefs(w float32) []colDef {
 		nameW = 180
 	}
 	return []colDef{
-		{"名称", nameW, ui.Start},
-		{"PID", wPID, ui.End},
-		{"CPU", wCPU, ui.End},
-		{"内存", wMem, ui.End},
-		{"私有", wPriv, ui.End},
-		{"线程", wThread, ui.End},
-		{"句柄", wHandle, ui.End},
+		{"名称", nameW, ui.Start, sortName},
+		{"PID", wPID, ui.End, sortPID},
+		{"CPU", wCPU, ui.End, sortCPU},
+		{"内存", wMem, ui.End, sortMem},
+		{"私有", wPriv, ui.End, sortPrivate},
+		{"线程", wThread, ui.End, sortThreads},
+		{"句柄", wHandle, ui.End, sortHandles},
 	}
 }
 
@@ -82,14 +84,10 @@ func (s *app) tableHead(c *ui.Context) {
 	}
 
 	ui.Column(c).Children(func() {
-		// 上行：列名；名称列前带进程数。
+		// 上行：列名，可点排序，排序列名后跟一个箭头；名称列右侧挂进程数。
 		cellRow(c, w, hHead).Children(func() {
 			for i, d := range defs {
-				t := d.title
-				if i == 0 {
-					t = fmt.Sprintf("%d 个进程", len(s.rows))
-				}
-				label(c, t, d, colInk3, fsSmall, 400, false)
+				s.headCell(c, d, i == 0, len(s.rows))
 			}
 		})
 
@@ -101,6 +99,36 @@ func (s *app) tableHead(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// headCell 画一个可点的列名。点同一列切换升降序，点别的列切过去；
+// 当前排序列的名字提亮并跟一个箭头，其余保持次级灰，一眼能看出秩序。
+func (s *app) headCell(c *ui.Context, d colDef, first bool, count int) {
+	active := d.key == s.sortBy
+
+	ui.Row(c).Width(d.w).Justify(d.align).AlignItems(ui.Center).Gap(4).
+		Cursor(ui.CursorPointer).
+		OnClick(func() { s.setSort(d.key) }).
+		Children(func() {
+			col := colInk3
+			if active {
+				col = colInk2
+			}
+			ui.Text(c, d.title).FontSize(fsSmall).FontWeight(400).
+				TextColor(col).SingleLine()
+			if active {
+				arrow := "↑"
+				if s.sortDesc {
+					arrow = "↓"
+				}
+				ui.Text(c, arrow).FontSize(fsSmall).TextColor(colAccent).SingleLine()
+			}
+			// 名称列后面紧跟进程数，和上游一样能一眼看到筛完还剩多少。
+			if first {
+				ui.Text(c, fmt.Sprintf("· %d", count)).FontSize(fsSmall).
+					TextColor(colInk3).Font(mono).SingleLine()
+			}
+		})
 }
 
 // underline 在表头底部画 1px 分隔线。
@@ -130,7 +158,7 @@ func (s *app) table(c *ui.Context) {
 				name = "(System Idle)"
 			}
 			ui.Row(c).Width(defs[0].w).AlignItems(ui.Center).Gap(8).Children(func() {
-				if bmp := s.icon(r.PID); bmp != nil {
+				if bmp := s.icon(r); bmp != nil {
 					ui.Image(c, bmp).Width(16).Height(16)
 				} else {
 					// 没有图标时留同样的宽度，名称列才不会跳。

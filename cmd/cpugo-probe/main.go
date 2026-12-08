@@ -43,6 +43,16 @@ func main() {
 		res.CPU, res.Memory.LoadPct,
 		float64(res.Memory.TotalPhys-res.Memory.AvailPhys)/(1<<30),
 		float64(res.Memory.TotalPhys)/(1<<30))
+	if res.DiskOK {
+		fmt.Printf("磁盘: 读 %.2f MB/s  写 %.2f MB/s\n", res.DiskRead/(1<<20), res.DiskWrite/(1<<20))
+	} else {
+		fmt.Println("磁盘: 计数器不可用")
+	}
+	if res.NetOK {
+		fmt.Printf("网络: 合计 %.3f MB/s\n", res.Net/(1<<20))
+	} else {
+		fmt.Println("网络: 计数器不可用")
+	}
 
 	sort.Slice(res.Rows, func(i, j int) bool { return res.Rows[i].CPUPercent > res.Rows[j].CPUPercent })
 	fmt.Printf("\n%-7s %-28s %7s %8s %9s %6s\n", "PID", "名称", "CPU%", "内存MB", "私有MB", "线程")

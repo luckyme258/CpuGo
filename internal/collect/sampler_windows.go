@@ -52,12 +52,20 @@ type Row struct {
 
 // Result 是一次采样的完整结果。
 type Result struct {
-	At        time.Time
-	Interval  time.Duration
-	CPU       float64 // 整机 CPU 占用 0-100
-	Memory    Memory
-	Rows      []Row
-	First     bool // 首次采样没有基准，CPU 列全为 0
+	At       time.Time
+	Interval time.Duration
+	CPU      float64 // 整机 CPU 占用 0-100
+	Memory   Memory
+	Rows     []Row
+	First    bool // 首次采样没有基准，CPU 列全为 0
+
+	// 整机磁盘读写速率，字节/秒；DiskOK 为 false 表示计数器不可用。
+	DiskRead, DiskWrite float64
+	DiskOK              bool
+
+	// 整机网络吞吐，字节/秒；NetOK 为 false 表示计数器不可用。
+	Net   float64
+	NetOK bool
 }
 
 // Sampler 保存上一次快照，用差值算区间占用。
@@ -87,6 +95,8 @@ func (s *Sampler) Sample() (Result, error) {
 
 	now := time.Now()
 	res := Result{At: now, Memory: mem, First: !s.started}
+	res.DiskRead, res.DiskWrite, res.DiskOK = DiskRates()
+	res.Net, res.NetOK = NetworkRate()
 
 	cur := make(map[uint32]uint64, len(procs))
 	for _, p := range procs {

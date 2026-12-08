@@ -73,7 +73,14 @@ type Result struct {
 // 计算口径与任务管理器一致：所有进程（含 PID 0 的空闲时间）的
 // CPU 时间增量之和等于「间隔 × 核心数」，进程占比 = 自身增量 / 总和。
 // 这样得到的百分比天然是按核心数归一化过的整机占比。
+//
+// 内部持有的 buf / procs / cur / prev 全部跨帧复用：一次刷新要读
+// 180 个进程，缓冲一兆出头，每帧扔掉再捡回来纯粹是给 GC 添活。
+// 注意 cur 与 prev 是两张独立的表并逐帧交换，不能省成一张。
 type Sampler struct {
+	buf     []byte
+	procs   []Process
+	cur     map[uint32]uint64
 	prev    map[uint32]uint64
 	prevAt  time.Time
 	started bool
@@ -83,11 +90,16 @@ type Sampler struct {
 func NewSampler() *Sampler { return &Sampler{} }
 
 // Sample 采集一次并计算差值。
+//
+// 返回的 Rows 每帧新分配、由调用方独占，不与采样器内部状态共享底层数组 ——
+// 本方法常在后台 goroutine 里跑，界面线程正在读上一帧的结果。
 func (s *Sampler) Sample() (Result, error) {
-	procs, err := Snapshot()
+	procs, buf, err := SnapshotInto(s.buf, s.procs)
 	if err != nil {
 		return Result{}, err
 	}
+	s.buf, s.procs = buf, procs
+
 	mem, err := ReadMemory()
 	if err != nil {
 		return Result{}, err
@@ -95,27 +107,32 @@ func (s *Sampler) Sample() (Result, error) {
 
 	now := time.Now()
 	res := Result{At: now, Memory: mem, First: !s.started}
-	res.DiskRead, res.DiskWrite, res.DiskOK = DiskRates()
-	res.Net, res.NetOK = NetworkRate()
+	// 磁盘与网络共用一个 PDH 查询，一次 Collect 拿齐三个计数器。
+	res.DiskRead, res.DiskWrite, res.Net, res.DiskOK, res.NetOK = Rates()
 
-	cur := make(map[uint32]uint64, len(procs))
+	if s.cur == nil {
+		s.cur = make(map[uint32]uint64, len(procs))
+		s.prev = make(map[uint32]uint64, len(procs))
+	}
+	clear(s.cur)
 	for _, p := range procs {
-		cur[p.PID] = p.CPUTime
+		s.cur[p.PID] = p.CPUTime
 	}
 
 	if !s.started {
-		s.prev, s.prevAt, s.started = cur, now, true
-		res.Rows = make([]Row, 0, len(procs))
-		for _, p := range procs {
-			res.Rows = append(res.Rows, Row{Process: p})
+		res.Rows = make([]Row, len(procs))
+		for i, p := range procs {
+			res.Rows[i] = Row{Process: p}
 		}
+		s.prev, s.cur = s.cur, s.prev
+		s.prevAt, s.started = now, true
 		return res, nil
 	}
 
 	res.Interval = now.Sub(s.prevAt)
 
 	var total, idle uint64
-	for pid, t := range cur {
+	for pid, t := range s.cur {
 		prev, ok := s.prev[pid]
 		if !ok || t < prev {
 			continue // 新进程：本区间不给占比，避免凭空跳一个高值
@@ -131,8 +148,8 @@ func (s *Sampler) Sample() (Result, error) {
 		res.CPU = float64(total-idle) / float64(total) * 100
 	}
 
-	res.Rows = make([]Row, 0, len(procs))
-	for _, p := range procs {
+	res.Rows = make([]Row, len(procs))
+	for i, p := range procs {
 		row := Row{Process: p}
 		if prev, ok := s.prev[p.PID]; ok && p.CPUTime >= prev && total > 0 {
 			row.CPUPercent = float64(p.CPUTime-prev) / float64(total) * 100
@@ -140,10 +157,11 @@ func (s *Sampler) Sample() (Result, error) {
 		if mem.TotalPhys > 0 {
 			row.MemPercent = float64(p.WorkingSet) / float64(mem.TotalPhys) * 100
 		}
-		res.Rows = append(res.Rows, row)
+		res.Rows[i] = row
 	}
 
-	s.prev, s.prevAt = cur, now
+	s.prev, s.cur = s.cur, s.prev
+	s.prevAt = now
 	return res, nil
 }
 

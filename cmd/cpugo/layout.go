@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 
 	"github.com/luckyme258/CpuGo/internal/elevate"
@@ -95,26 +93,24 @@ func (s *app) pageBar(c *ui.Context) {
 
 // statusBar 是 36px 底栏：左侧统计，右侧刷新节拍与权限。
 func (s *app) statusBar(c *ui.Context) {
-	threads, handles := s.totals()
-
 	ui.Row(c).Height(hStatus).Padding(0, gap, 0, gap).AlignItems(ui.Center).Gap(gap).
 		Children(func() {
 
 			ui.Text(c, "v0.1.0").FontSize(fsSmall).TextColor(colInk3)
-			ui.Textf(c, "线程 %s", thousands(int(threads))).FontSize(fsSmall).TextColor(colInk3)
-			ui.Textf(c, "句柄 %s", thousands(int(handles))).FontSize(fsSmall).TextColor(colInk3)
+			ui.Text(c, "线程 "+thousands(int(s.totThreads))).FontSize(fsSmall).TextColor(colInk3)
+			ui.Text(c, "句柄 "+thousands(int(s.totHandles))).FontSize(fsSmall).TextColor(colInk3)
 			if s.diskOK {
-				ui.Textf(c, "磁盘 读 %s 写 %s", humanRate(s.diskRead), humanRate(s.diskWrite)).
+				ui.Text(c, "磁盘 读 "+humanRate(s.diskRead)+" 写 "+humanRate(s.diskWrite)).
 					FontSize(fsSmall).TextColor(colInk3)
 			}
 
 			ui.Spacer(c)
 
 			ui.Box(c).Size(6, 6).Radius(3).Background(colAccent)
-			ui.Textf(c, "每 %d 秒刷新", int(refreshInterval.Seconds())).
+			ui.Text(c, "每 "+fmt0(refreshInterval.Seconds())+" 秒刷新").
 				FontSize(fsSmall).TextColor(colInk3)
 			if !s.updated.IsZero() {
-				ui.Textf(c, "上次 %s", s.updated.Format("15:04:05")).FontSize(fsSmall).TextColor(colInk3)
+				ui.Text(c, "上次 "+s.updated.Format("15:04:05")).FontSize(fsSmall).TextColor(colInk3)
 			}
 			chip := ui.Text(c, adminLabel()).FontSize(fsSmall).TextColor(colInk3).
 				PaddingX(6).PaddingY(2).Radius(4).Background(colLayerHi)
@@ -129,12 +125,4 @@ func adminLabel() string {
 		return "管理员"
 	}
 	return "标准权限"
-}
-
-// thousands 给整数加千位分隔：101267 → 101,267。
-func thousands(n int) string {
-	if n < 1000 {
-		return fmt.Sprint(n)
-	}
-	return fmt.Sprintf("%d,%03d", n/1000, n%1000)
 }

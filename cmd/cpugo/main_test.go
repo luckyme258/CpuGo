@@ -108,6 +108,76 @@ func TestRebuildKeepsSelectionByPID(t *testing.T) {
 	}
 }
 
+func TestRebuildTotals(t *testing.T) {
+	a := newApp()
+	a.apply(collect.Result{Rows: sample()})
+	// sample()：线程 10+30+20=60，句柄 100+50+300=450
+	if a.totThreads != 60 || a.totHandles != 450 {
+		t.Fatalf("汇总不对：threads=%d handles=%d", a.totThreads, a.totHandles)
+	}
+}
+
+func TestRebuildInPlaceKeepsAllRows(t *testing.T) {
+	a := newApp()
+	rows := sample()
+	a.apply(collect.Result{Rows: rows})
+	// 原地排序不能丢行，也不能改掉行数
+	if len(a.all) != 3 {
+		t.Fatalf("排完应仍有 3 行，got %d", len(a.all))
+	}
+	// 连续重排两次不应 panic（rows 与 all 共用底层时的自反情形）
+	a.setSort(sortName)
+	a.setSort(sortMem)
+	if len(a.all) != 3 {
+		t.Fatalf("二次重排后应仍有 3 行，got %d", len(a.all))
+	}
+}
+
+func TestThousands(t *testing.T) {
+	cases := map[int]string{
+		0:       "0",
+		7:       "7",
+		999:     "999",
+		1000:    "1,000",
+		1234:    "1,234",
+		12345:   "12,345",
+		101267:  "101,267",
+		1000000: "1,000,000",
+		-1234:   "-1,234",
+	}
+	for in, want := range cases {
+		if got := thousands(in); got != want {
+			t.Fatalf("thousands(%d) = %q，应为 %q", in, got, want)
+		}
+	}
+}
+
+// benchRows 造 180 行接近真实的快照，用来量重排与汇总的成本。
+func benchRows(n int) []collect.Row {
+	out := make([]collect.Row, n)
+	for i := range out {
+		out[i] = row(uint32(1000+i), "proc", float64(i%40)/3, uint64(1<<20)*(uint64(i%9)+1), 1<<19, uint32(i%30+1), uint32(i*7))
+	}
+	// 让最后一行独占最高的 CPU，保证降序时它稳定排在最前
+	out[n-1].CPUPercent = 99
+	return out
+}
+
+// BenchmarkRebuild 量一次刷新后重排 + 汇总的成本。
+// 每轮排的都是上一轮排好的数据（稳定排序对近乎有序的输入更快），
+// 真实场景里进程顺序几乎不变，这个测量是贴近实际的。
+func BenchmarkRebuild(b *testing.B) {
+	rows := benchRows(180)
+	a := newApp()
+	a.apply(collect.Result{Rows: rows})
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		a.rebuild(a.last.Rows)
+	}
+}
+
 func TestPruneIcons(t *testing.T) {
 	a := newApp()
 	now := time.Now()

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -12,20 +11,20 @@ import (
 func (s *app) vitals(c *ui.Context) {
 	diskSum := (s.diskRead + s.diskWrite) / (1 << 20)
 	usedGB := float64(s.mem.TotalPhys-s.mem.AvailPhys) / (1 << 30)
-	totalGB := float64(s.mem.TotalPhys) / (1 << 30)
+	totalGB := fmtGB(s.mem.TotalPhys)
 
 	ui.Row(c).Height(128).Padding(4, gap, 0, gap).Gap(gap).Children(func() {
 
 		// CPU
 		s.card(c, colCPU, "CPU", "100%",
-			fmt.Sprintf("%.0f", s.cpu), "%",
-			fmt.Sprintf("%d 个进程", len(s.all)),
+			fmt0(s.cpu), "%",
+			fmtUint(uint32(len(s.all)))+" 个进程",
 			s.histCPU, 100, false)
 
 		// 内存
-		s.card(c, colMem, "内存", fmt.Sprintf("%.1f GB", totalGB),
-			fmt.Sprintf("%.1f", usedGB), fmt.Sprintf("/ %.1f GB", totalGB),
-			fmt.Sprintf("%.0f%%", s.mem.LoadPct),
+		s.card(c, colMem, "内存", totalGB,
+			fmt1(usedGB), "/ "+totalGB,
+			fmtPct0(s.mem.LoadPct),
 			s.histMem, 100, false)
 
 		// 磁盘
@@ -33,9 +32,9 @@ func (s *app) vitals(c *ui.Context) {
 		aux := "计数器不可用"
 		if s.diskOK {
 			diskFig, diskUnit = splitRate(diskSum * (1 << 20))
-			aux = fmt.Sprintf("读 %s  写 %s", humanRate(s.diskRead), humanRate(s.diskWrite))
+			aux = "读 " + humanRate(s.diskRead) + "  写 " + humanRate(s.diskWrite)
 		}
-		s.card(c, colDisk, "磁盘", fmt.Sprintf("%.0f MB/s", niceMax(diskSum)),
+		s.card(c, colDisk, "磁盘", fmt0(niceMax(diskSum))+" MB/s",
 			diskFig, diskUnit, aux,
 			s.histDisk, niceMax(diskSum), false)
 
@@ -48,7 +47,7 @@ func (s *app) vitals(c *ui.Context) {
 			netFig, netUnit = splitRate(s.net)
 			netAux = humanRate(s.net) + "/s"
 		}
-		s.card(c, colNet, "网络", fmt.Sprintf("%.0f MB/s", niceMax(netMB)),
+		s.card(c, colNet, "网络", fmt0(niceMax(netMB))+" MB/s",
 			netFig, netUnit, netAux,
 			s.histNet, niceMax(netMB), !s.netOK)
 	})
@@ -130,11 +129,11 @@ func spark(hist []float64, max float64, col ui.Color) func(p *ui.Painter, r ui.R
 func splitRate(v float64) (string, string) {
 	switch {
 	case v >= 1<<20:
-		return fmt.Sprintf("%.1f", v/(1<<20)), "MB/s"
+		return fmt1(v / (1 << 20)), "MB/s"
 	case v >= 1<<10:
-		return fmt.Sprintf("%.0f", v/(1<<10)), "KB/s"
+		return fmt0(v / (1 << 10)), "KB/s"
 	default:
-		return fmt.Sprintf("%.0f", v), "B/s"
+		return fmt0(v), "B/s"
 	}
 }
 

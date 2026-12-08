@@ -100,6 +100,11 @@ type app struct {
 	net       float64
 	netOK     bool
 
+	// 全量行的汇总，rebuild 时算一次；表头与状态栏都读这两个字段，
+	// 不在绘制路径里各遍历一遍。
+	totThreads uint32
+	totHandles uint32
+
 	histCPU  []float64
 	histMem  []float64
 	histDisk []float64
@@ -216,18 +221,26 @@ func (s *app) apply(res collect.Result) {
 
 // rebuild 按当前排序键重排并保留选中项。单独拆出来是为了让点表头
 // 能立刻重排，而不用再采一次样、也不用往曲线里塞多余的点。
+//
+// 直接排传入的切片，不再复制一份：采样结果与本帧的 last.Rows 都不被别人
+// 持有顺序（界面只按 PID/下标访问），省掉一次 180 行的拷贝。选中项要在
+// 排序**之前**按 PID 记下来，因为 rows 与 all 可能共用同一底层数组。
 func (s *app) rebuild(rows []collect.Row) {
-	sorted := make([]collect.Row, len(rows))
-	copy(sorted, rows)
-	sort.SliceStable(sorted, func(i, j int) bool { return s.less(sorted[i], sorted[j]) })
-
-	// 选中项按 PID 跟随，避免重排后选中跳行。
 	var keep uint32
 	if s.sel >= 0 && s.sel < len(s.rows) {
 		keep = s.rows[s.sel].PID
 	}
 
-	s.all = sorted
+	s.all = rows
+	sort.SliceStable(s.all, func(i, j int) bool { return s.less(s.all[i], s.all[j]) })
+
+	var threads, handles uint32
+	for _, r := range s.all {
+		threads += r.Threads
+		handles += r.Handles
+	}
+	s.totThreads, s.totHandles = threads, handles
+
 	s.refilter()
 
 	s.sel = -1
@@ -335,15 +348,6 @@ func (s *app) view(c *ui.Context) {
 		s.table(c)
 		s.statusBar(c)
 	})
-}
-
-// totals 汇总底栏要显示的总线程与总句柄数。
-func (s *app) totals() (threads, handles uint32) {
-	for _, r := range s.all {
-		threads += r.Threads
-		handles += r.Handles
-	}
-	return
 }
 
 // confirmKill 画「结束进程」的确认框。用打开时记下的 pending 而不是

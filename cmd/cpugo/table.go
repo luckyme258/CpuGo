@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -70,17 +68,16 @@ func (s *app) tableHead(c *ui.Context) {
 	w, _ := c.Size()
 	defs := colDefs(w)
 
-	threads, handles := s.totals()
 	usedGB := float64(s.mem.TotalPhys-s.mem.AvailPhys) / (1 << 30)
 
 	sum := []string{
 		"",
 		"—",
-		fmt.Sprintf("%.0f%%", s.cpu),
-		fmt.Sprintf("%.0f%%", s.mem.LoadPct),
-		fmt.Sprintf("%.1f GB", usedGB),
-		thousands(int(threads)),
-		thousands(int(handles)),
+		fmtPct0(s.cpu),
+		fmtPct0(s.mem.LoadPct),
+		fmt1(usedGB) + " GB",
+		thousands(int(s.totThreads)),
+		thousands(int(s.totHandles)),
 	}
 
 	ui.Column(c).Children(func() {
@@ -125,7 +122,7 @@ func (s *app) headCell(c *ui.Context, d colDef, first bool, count int) {
 			}
 			// 名称列后面紧跟进程数，和上游一样能一眼看到筛完还剩多少。
 			if first {
-				ui.Text(c, fmt.Sprintf("· %d", count)).FontSize(fsSmall).
+				ui.Text(c, "· "+fmtUint(uint32(count))).FontSize(fsSmall).
 					TextColor(colInk3).Font(mono).SingleLine()
 			}
 		})
@@ -168,23 +165,23 @@ func (s *app) table(c *ui.Context) {
 			})
 
 			// PID
-			numCell(c, fmt.Sprintf("%d", r.PID), defs[1], 0)
+			numCell(c, fmtUint(r.PID), defs[1], 0)
 
 			// CPU（热度底色）
 			cpu := "0"
 			if r.CPUPercent >= 0.05 {
-				cpu = fmt.Sprintf("%.1f", r.CPUPercent)
+				cpu = fmt1(r.CPUPercent)
 			}
 			numCell(c, cpu, defs[2], heatPct(r.CPUPercent))
 
 			// 内存
-			numCell(c, fmt.Sprintf("%.1f MB", float64(r.WorkingSet)/(1<<20)), defs[3], heatMem(r.WorkingSet))
+			numCell(c, fmtMB(r.WorkingSet), defs[3], heatMem(r.WorkingSet))
 
 			// 私有
-			numCell(c, fmt.Sprintf("%.1f MB", float64(r.PrivateBytes)/(1<<20)), defs[4], 0)
+			numCell(c, fmtMB(r.PrivateBytes), defs[4], 0)
 
 			// 线程、句柄
-			numCell(c, fmt.Sprintf("%d", r.Threads), defs[5], 0)
+			numCell(c, fmtUint(r.Threads), defs[5], 0)
 			numCell(c, thousands(int(r.Handles)), defs[6], 0)
 		})
 	}).Grow(1)

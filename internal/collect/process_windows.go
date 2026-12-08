@@ -121,8 +121,24 @@ func (p *Process) setCPUTime(user, kernel int64) {
 }
 
 // Snapshot 返回当前所有进程的原始累计数据。顺序不保证稳定。
+//
+// 一次性调用版本，内部每次新分配缓冲；循环采样的调用方应改用 SnapshotInto
+// 自己持有缓冲，避免每帧扔掉一兆字节。
 func Snapshot() ([]Process, error) {
-	buf := make([]byte, 1<<20)
+	out, _, err := SnapshotInto(nil, nil)
+	return out, err
+}
+
+// SnapshotInto 是 Snapshot 的复用版本：buf 与 dst 的底层空间会被就地重用，
+// 返回值是本次填充的结果与（可能扩容过的）缓冲，调用方存下来下次传回即可。
+//
+// 缓冲按 1 MB 起，180 个进程的 SYSTEM_PROCESS_INFORMATION 约 250–400 KB，
+// 正常情况下不再触发倍增；真遇到极端进程数才扩一次，扩完立刻被记住。
+func SnapshotInto(buf []byte, dst []Process) ([]Process, []byte, error) {
+	if cap(buf) < 1<<20 {
+		buf = make([]byte, 1<<20)
+	}
+	buf = buf[:cap(buf)]
 	for {
 		status, _, _ := procNtQuerySystemInformation.Call(
 			uintptr(systemProcessInformation),
@@ -132,18 +148,18 @@ func Snapshot() ([]Process, error) {
 		)
 		if uint32(status) == statusInfoLengthMismatch {
 			if len(buf) >= 64<<20 {
-				return nil, fmt.Errorf("进程信息缓冲区超过 64MB，仍有未读完的数据")
+				return nil, buf, fmt.Errorf("进程信息缓冲区超过 64MB，仍有未读完的数据")
 			}
 			buf = make([]byte, len(buf)*2)
 			continue
 		}
 		if status != 0 {
-			return nil, fmt.Errorf("NtQuerySystemInformation 失败: 0x%X", uint32(status))
+			return nil, buf, fmt.Errorf("NtQuerySystemInformation 失败: 0x%X", uint32(status))
 		}
 		break
 	}
 
-	var out []Process
+	out := dst[:0]
 	offset := 0
 	for {
 		spi := (*systemProcessInfo)(unsafe.Pointer(&buf[offset]))
@@ -164,10 +180,10 @@ func Snapshot() ([]Process, error) {
 		}
 		offset += int(spi.NextEntryOffset)
 		if offset >= len(buf) {
-			return nil, fmt.Errorf("进程链表越界：offset=%d len=%d", offset, len(buf))
+			return nil, buf, fmt.Errorf("进程链表越界：offset=%d len=%d", offset, len(buf))
 		}
 	}
-	return out, nil
+	return out, buf, nil
 }
 
 // imageName 把 NT 路径转成可显示的名字，保留路径以便界面上做悬浮提示。

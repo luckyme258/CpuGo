@@ -24,8 +24,8 @@ const (
 
 // pdhFmtCounterValue 对应 PDH_FMT_COUNTERVALUE（双精度分支）。
 type pdhFmtCounterValue struct {
-	CStatus    uint32
-	_          uint32
+	CStatus     uint32
+	_           uint32
 	DoubleValue float64
 }
 

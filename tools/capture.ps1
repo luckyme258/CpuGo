@@ -1,7 +1,8 @@
 param(
   [string]$Exe = "E:\codes\CpuGo\cpugo.exe",
   [string]$Out = "E:\codes\CpuGo\_shot.png",
-  [int]$Wait = 4
+  [int]$Wait = 4,
+  [string]$Env = ""
 )
 
 # 截 mygo 窗口必须用 PrintWindow(PW_RENDERFULLCONTENT)：
@@ -20,6 +21,14 @@ public class Cap {
 "@
 
 [Cap]::SetProcessDPIAware() | Out-Null
+# -Env "NAME=1;OTHER=2" 给被测进程加环境变量，用来开关调试态（例如直接打开确认框）
+if ($Env) {
+  foreach ($kv in $Env.Split(";")) {
+    if (-not $kv) { continue }
+    $i = $kv.IndexOf("=")
+    [Environment]::SetEnvironmentVariable($kv.Substring(0, $i), $kv.Substring($i + 1), "Process")
+  }
+}
 $proc = Start-Process -FilePath $Exe -PassThru
 Start-Sleep -Seconds $Wait
 $proc.Refresh()

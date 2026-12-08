@@ -129,7 +129,13 @@ func (s *app) table(c *ui.Context) {
 			if name == "" {
 				name = "(System Idle)"
 			}
-			ui.Row(c).Width(defs[0].w).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Width(defs[0].w).AlignItems(ui.Center).Gap(8).Children(func() {
+				if bmp := s.icon(r.PID); bmp != nil {
+					ui.Image(c, bmp).Width(16).Height(16)
+				} else {
+					// 没有图标时留同样的宽度，名称列才不会跳。
+					ui.Box(c).Width(16).Height(16)
+				}
 				ui.Text(c, name).FontSize(fsBody).TextColor(colInk).SingleLine().Truncated()
 			})
 

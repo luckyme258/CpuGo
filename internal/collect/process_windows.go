@@ -14,20 +14,48 @@ import (
 )
 
 const (
-	systemProcessInformation = 5
+	systemProcessInformation              = 5
 	systemProcessorPerformanceInformation = 8
-	statusInfoLengthMismatch = 0xC0000004
-	processTerminate         = 0x0001
+	statusInfoLengthMismatch              = 0xC0000004
+	processTerminate                      = 0x0001
+	processQueryLimitedInfo               = 0x1000
 )
 
 var (
-	ntdll                       = syscall.NewLazyDLL("ntdll.dll")
-	procNtQuerySystemInformation = ntdll.NewProc("NtQuerySystemInformation")
-	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
-	procOpenProcess              = kernel32.NewProc("OpenProcess")
-	procTerminateProcess         = kernel32.NewProc("TerminateProcess")
-	procCloseHandle              = kernel32.NewProc("CloseHandle")
+	ntdll                          = syscall.NewLazyDLL("ntdll.dll")
+	procNtQuerySystemInformation   = ntdll.NewProc("NtQuerySystemInformation")
+	kernel32                       = syscall.NewLazyDLL("kernel32.dll")
+	procOpenProcess                = kernel32.NewProc("OpenProcess")
+	procTerminateProcess           = kernel32.NewProc("TerminateProcess")
+	procCloseHandle                = kernel32.NewProc("CloseHandle")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
 )
+
+// ImagePath 返回进程映像的完整路径，用于取图标。
+//
+// 与 Snapshot 走两套接口：NT 那边只给 NT 设备路径（\Device\HarddiskVolume3\…），
+// 换成 Win32 路径还要反查卷映射；QueryFullProcessImageName 直接给
+// C:\… 形式。它需要 PROCESS_QUERY_LIMITED_INFORMATION，系统进程
+// （PID 0/4）和更高完整性级别的进程会拒绝，调用方按失败处理即可。
+func ImagePath(pid uint32) (string, error) {
+	h, _, err := procOpenProcess.Call(processQueryLimitedInfo, 0, uintptr(pid))
+	if h == 0 {
+		return "", fmt.Errorf("打开进程 %d 失败: %w", pid, err)
+	}
+	defer procCloseHandle.Call(h)
+
+	buf := make([]uint16, syscall.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	ok, _, callErr := procQueryFullProcessImageNameW.Call(
+		h, 0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&size)),
+	)
+	if ok == 0 {
+		return "", fmt.Errorf("取进程 %d 路径失败: %w", pid, callErr)
+	}
+	return syscall.UTF16ToString(buf[:size]), nil
+}
 
 // unicodeString 对应 UNICODE_STRING，64 位下占 16 字节。
 type unicodeString struct {

@@ -13,6 +13,10 @@ var (
 	colStroke  = ui.RGBA(255, 255, 255, 0.12)
 	colStrokeH = ui.RGBA(255, 255, 255, 0.20)
 
+	// 浮层底色必须不透明：黑底上半透明面板会把下面的表格透出来。
+	colPanel        = ui.Hex("#161616")
+	colStrokeStrong = ui.RGBA(255, 255, 255, 0.20)
+
 	colInk  = ui.Hex("#ffffff")
 	colInk2 = ui.Hex("#c3c7d1")
 	colInk3 = ui.Hex("#8a8f9e")

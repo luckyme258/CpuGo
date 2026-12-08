@@ -53,37 +53,37 @@ func (s *app) pageBar(c *ui.Context) {
 	ui.Row(c).Height(hPage).Padding(0, gap, 0, gap).AlignItems(ui.Center).
 		Children(func() {
 
-		// 选中标签：文字 + 下方 16×3 强调色指示条。
-		ui.Column(c).Height(hPage).Justify(ui.Center).AlignItems(ui.Center).Gap(4).
-			Children(func() {
-				ui.Text(c, "进程").FontSize(fsBody).FontWeight(500).TextColor(colInk)
-				ui.Box(c).Size(16, 3).Radius(2).Background(colAccent)
-			})
+			// 选中标签：文字 + 下方 16×3 强调色指示条。
+			ui.Column(c).Height(hPage).Justify(ui.Center).AlignItems(ui.Center).Gap(4).
+				Children(func() {
+					ui.Text(c, "进程").FontSize(fsBody).FontWeight(500).TextColor(colInk)
+					ui.Box(c).Size(16, 3).Radius(2).Background(colAccent)
+				})
 
-		ui.Spacer(c)
+			ui.Spacer(c)
 
-		if s.status != "" {
-			ui.Text(c, s.status).FontSize(fsSmall).TextColor(colInk3).SingleLine().MaxWidth(360)
-		}
+			if s.status != "" {
+				ui.Text(c, s.status).FontSize(fsSmall).TextColor(colInk3).SingleLine().MaxWidth(360)
+			}
 
-		if !elevate.IsAdmin() {
-			if ui.Button(c, "以管理员身份重启").Height(30).FontSize(fsBody).Clicked() {
-				if err := elevate.Relaunch(); err != nil {
-					s.status = "提权失败：" + err.Error()
+			if !elevate.IsAdmin() {
+				if ui.Button(c, "以管理员身份重启").Height(30).FontSize(fsBody).Clicked() {
+					if err := elevate.Relaunch(); err != nil {
+						s.status = "提权失败：" + err.Error()
+					}
 				}
 			}
-		}
 
-		kill := ui.Button(c, "结束进程").Height(30).FontSize(fsBody)
-		kill.Background(ui.RGBA(255, 106, 92, 0.14)).
-			BorderColor(ui.RGBA(255, 106, 92, 0.55)).
-			TextColor(colDanger)
-		if s.sel < 0 {
-			kill.Disabled(true)
-		} else if kill.Clicked() {
-			s.killSelected()
-		}
-	})
+			kill := ui.Button(c, "结束进程").Height(30).FontSize(fsBody)
+			kill.Background(ui.RGBA(255, 106, 92, 0.14)).
+				BorderColor(ui.RGBA(255, 106, 92, 0.55)).
+				TextColor(colDanger)
+			if s.sel < 0 {
+				kill.Disabled(true)
+			} else if kill.Clicked() {
+				s.killSelected()
+			}
+		})
 }
 
 // statusBar 是 36px 底栏：左侧统计，右侧刷新节拍与权限。
@@ -93,25 +93,25 @@ func (s *app) statusBar(c *ui.Context) {
 	ui.Row(c).Height(hStatus).Padding(0, gap, 0, gap).AlignItems(ui.Center).Gap(gap).
 		Children(func() {
 
-		ui.Text(c, "v0.1.0").FontSize(fsSmall).TextColor(colInk3)
-		ui.Textf(c, "线程 %s", thousands(int(threads))).FontSize(fsSmall).TextColor(colInk3)
-		ui.Textf(c, "句柄 %s", thousands(int(handles))).FontSize(fsSmall).TextColor(colInk3)
-		if s.diskOK {
-			ui.Textf(c, "磁盘 读 %s 写 %s", humanRate(s.diskRead), humanRate(s.diskWrite)).
+			ui.Text(c, "v0.1.0").FontSize(fsSmall).TextColor(colInk3)
+			ui.Textf(c, "线程 %s", thousands(int(threads))).FontSize(fsSmall).TextColor(colInk3)
+			ui.Textf(c, "句柄 %s", thousands(int(handles))).FontSize(fsSmall).TextColor(colInk3)
+			if s.diskOK {
+				ui.Textf(c, "磁盘 读 %s 写 %s", humanRate(s.diskRead), humanRate(s.diskWrite)).
+					FontSize(fsSmall).TextColor(colInk3)
+			}
+
+			ui.Spacer(c)
+
+			ui.Box(c).Size(6, 6).Radius(3).Background(colAccent)
+			ui.Textf(c, "每 %d 秒刷新", int(refreshInterval.Seconds())).
 				FontSize(fsSmall).TextColor(colInk3)
-		}
-
-		ui.Spacer(c)
-
-		ui.Box(c).Size(6, 6).Radius(3).Background(colAccent)
-		ui.Textf(c, "每 %d 秒刷新", int(refreshInterval.Seconds())).
-			FontSize(fsSmall).TextColor(colInk3)
-		if !s.updated.IsZero() {
-			ui.Textf(c, "上次 %s", s.updated.Format("15:04:05")).FontSize(fsSmall).TextColor(colInk3)
-		}
-		ui.Text(c, adminLabel()).FontSize(fsSmall).TextColor(colInk3).
-			PaddingX(6).PaddingY(2).Radius(4).Background(colLayerHi)
-	})
+			if !s.updated.IsZero() {
+				ui.Textf(c, "上次 %s", s.updated.Format("15:04:05")).FontSize(fsSmall).TextColor(colInk3)
+			}
+			ui.Text(c, adminLabel()).FontSize(fsSmall).TextColor(colInk3).
+				PaddingX(6).PaddingY(2).Radius(4).Background(colLayerHi)
+		})
 }
 
 func adminLabel() string {

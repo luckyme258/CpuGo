@@ -157,6 +157,7 @@ func niceMax(v float64) float64 {
 	}
 	return 10 * exp
 }
+
 // max32 是 float32 的较大值，填充条宽度至少 1px 才不会出现缝。
 func max32(a, b float32) float32 {
 	if a > b {
